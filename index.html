@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <title>Partículas Neon Interativas por Voz</title>
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      background: linear-gradient(135deg, #080837 70%, #000 100%);
+      overflow: hidden;
+      user-select: none;
+    }
+    #msg {
+      color: #0fffc3;
+      text-shadow: 0 0 18px #0fffc366, 0 0 50px #912fff99;
+      font-family: 'Orbitron', Arial, monospace;
+      position: absolute;
+      width: 100vw;
+      text-align: center;
+      top: 36px;
+      font-size: 2rem;
+      letter-spacing: 3px;
+      z-index: 2;
+      pointer-events: none;
+      animation: intro 3s ease;
+    }
+    @keyframes intro {
+      0% { opacity:0; transform: translateY(-32px);}
+      90%{opacity:1;}
+      100%{opacity:1;transform:none;}
+    }
+    #audiobar {
+      width: 220px;
+      height: 22px;
+      background: #14142090;
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 24px;
+      border-radius: 14px;
+      box-shadow: 0 0 18px #0fffc355;
+      overflow: hidden;
+      z-index: 2;
+    }
+    #bar-inner {
+      width: 3%;
+      height: 100%;
+      background: linear-gradient(90deg, #912fff, #0fffc3, #a259ff);
+      box-shadow: 0 0 22px #0fffc3cc;
+      border-radius: 14px;
+      transition: width 0.16s cubic-bezier(0.2,0.6,0.52,0.98);
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div id="msg">Fale, bata palmas ou toque música!<br><span style="font-size:1.1rem;color:#fff7;">Partículas neon reagindo ao som ao vivo</span></div>
+  <div id="audiobar"><div id="bar-inner"></div></div>
+  <canvas id="c"></canvas>
+  <script>
+    // Configurações
+    const NUM_PARTICLES = 128, COLOR_A = "#0fffc3", COLOR_B = "#912fff", COLOR_C = "#a259ff";
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    let W = innerWidth, H = innerHeight;
+    canvas.width = W; canvas.height = H;
+    window.onresize = ()=>{ W=innerWidth; H=innerHeight; canvas.width=W; canvas.height=H;};
+
+    // Partícula
+    class Particle {
+      constructor(i) {
+        this.t = Math.random()*100;
+        this.r = 70 + Math.random()*220;
+        this.a = i/NUM_PARTICLES * Math.PI*2;
+        this.size = 8+Math.random()*22;
+        this.baseSize = this.size;
+        this.speed = .01 + Math.random()*.013;
+        this.color = `hsl(${210+120*Math.random()}, 80%, 58%)`;
+        this.x=0; this.y=0;
+      }
+      update(audioLevel) {
+        this.t += this.speed + audioLevel*0.11;
+        const pulse = 1 + Math.sin(this.t+this.a*2) * 0.5 * (0.98+ audioLevel*1.2);
+        this.size = this.baseSize * (0.8 + 0.6*pulse);
+        const r2 = this.r * (1.0 + audioLevel*0.77*Math.cos(this.t));
+        this.x = W/2 + Math.cos(this.a + this.t*0.35) * r2;
+        this.y = H/2 + Math.sin(this.a + this.t*0.35) * r2;
+      }
+      draw() {
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.arc(this.x,this.y,this.size,0,Math.PI*2);
+        const g = ctx.createRadialGradient(this.x,this.y,1,this.x,this.y,this.size);
+        g.addColorStop(0, "#fff");
+        g.addColorStop(0.11, this.color);
+        g.addColorStop(0.85, COLOR_B);
+        g.addColorStop(1, "#0000");
+        ctx.fillStyle = g;
+        ctx.shadowColor = COLOR_A;
+        ctx.shadowBlur = 24+16*Math.random();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Inicialização de partículas
+    let particles = [];
+    for(let i=0;i<NUM_PARTICLES;i++) particles.push(new Particle(i));
+
+    // Áudio
+    let audioLevel = 0.01;
+    let gotSound = false;
+    let maxBar = 5;
+    // Bar animado
+    const bar = document.getElementById("bar-inner");
+    function updateBar(level) {
+      maxBar = Math.max(level, maxBar*0.97);
+      bar.style.width = (6 + Math.min(maxBar,1)*194) + "px";
+      if(!gotSound && level>0.1) { 
+        document.getElementById("msg").style.opacity="0.2";
+        gotSound = true;
+      }
+    }
+    // Loop principal
+    function animate() {
+      ctx.clearRect(0,0,W,H);
+      // Fundo sutil
+      ctx.globalAlpha = 0.1;
+      ctx.fillStyle = "#080837";
+      ctx.fillRect(0,0,W,H);
+      ctx.globalAlpha = 1.0;
+      // Movimenta e desenha partículas
+      for(let p of particles) {
+        p.update(audioLevel);
+        p.draw();
+      }
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    // Som via microfone
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        const ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+        const mic = ctxAudio.createMediaStreamSource(stream);
+        const analyser = ctxAudio.createAnalyser();
+        analyser.fftSize = 256;
+        mic.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        function listen() {
+          analyser.getByteFrequencyData(data);
+          // Pega média do espectro, mas só graves contam mais para a barra:
+          let sum = 0;
+          for(let i=0;i<data.length;i++) sum += data[i]*(i<8?2:1);
+          audioLevel = sum / (data.length*256) * 3;
+          updateBar(audioLevel || 0.01);
+          requestAnimationFrame(listen);
+        }
+        listen();
+      }).catch(function () {
+        document.getElementById("msg").textContent = "⚠️ Permissão de áudio negada! (Não é possível interagir)";
+      });
+    } else {
+      document.getElementById("msg").textContent = "⚠️ Microfone não suportado neste navegador!";
+    }
+  </script>
+</body>
+</html>
